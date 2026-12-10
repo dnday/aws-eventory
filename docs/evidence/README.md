@@ -19,4 +19,7 @@ Semua screenshot diambil dari sandbox AWS Academy Cloud Foundations dalam satu s
 | 13 | `13-cloudwatch-logs.png` | Log group `/aws/lambda/eventory-event-service` dengan log stream terbaru | Logging |
 | 14 | `14a-alarms.png`, `14b-sns.png` | Tiga alarm `eventory-*-errors` status OK dan topik `eventory-alerts` (subscription *Confirmed*) | Monitoring |
 
+| 15 | `15-failure-recovery.png` | Output `./scripts/failure_test.sh`: data utuh setelah cold start, token palsu 401, bucket data 403, API gagal saat event-service dimatikan lalu pulih dengan data utuh, alarm berubah ke ALARM | Persistensi, keamanan, failure/recovery |
+
+File teks `failure-recovery-output.txt` adalah output lengkap `scripts/failure_test.sh`.
 File teks `smoke-test-output.txt` adalah output lengkap `scripts/smoke_test.sh` dari CloudShell.

@@ -95,6 +95,7 @@ Nilai valid: `category` = SEMINAR, WORKSHOP, KONSER, LOMBA, LAINNYA; `price` = b
     ├── deploy.sh               package + deploy stack, upload frontend
     ├── add_organizer.sh        menjadikan akun sebagai penyelenggara
     ├── smoke_test.sh           21 uji end-to-end, simpan output ke docs/evidence/
+    ├── failure_test.sh         uji persistensi, keamanan, failure/recovery, alarm
     └── destroy.sh              hapus stack dan isi bucket
 ```
 
@@ -120,13 +121,28 @@ Sandbox berjalan per sesi. Saat timer sesi habis, semua resource di akun sandbox
    ./scripts/smoke_test.sh
    ```
    Hasil yang diharapkan: `Hasil: 21 lulus, 0 gagal`. Script membuat tiga akun uji (dua penyelenggara dan satu peserta), menjalankan pengujian, lalu menghapusnya. Output tersimpan di `docs/evidence/smoke-test-output.txt`.
+   Lalu uji persistensi, keamanan, dan kegagalan/pemulihan (sekitar 8 menit karena menunggu alarm):
+   ```bash
+   ./scripts/failure_test.sh
+   ```
+   Script ini memaksa cold start event-service lalu memastikan data acara masih utuh, mencoba token palsu dan akses langsung ke bucket data, mematikan event-service (reserved concurrency 0) lalu memulihkannya, dan memicu alarm CloudWatch dengan error Lambda. Output tersimpan di `docs/evidence/failure-recovery-output.txt`.
 6. Buka **Website URL** dari output `deploy.sh`, daftar akun, lalu jadikan akun itu penyelenggara:
    ```bash
    ./scripts/add_organizer.sh emailkamu@contoh.com
    ```
    Logout lalu login lagi, buat acara dengan poster, lalu klik **Terbitkan** supaya acara muncul di katalog.
 7. Ambil screenshot sesuai daftar di [`docs/evidence/README.md`](docs/evidence/README.md).
-8. Hapus semua resource dengan `./scripts/destroy.sh` atau klik **End Lab**.
+8. Cleanup, lihat bagian berikut.
+
+## Cleanup
+
+Setelah screenshot dan video demo selesai, hapus semua resource supaya kredit sandbox tidak terpakai:
+
+```bash
+./scripts/destroy.sh   # ketik "ya" untuk konfirmasi
+```
+
+Script mengosongkan ketiga bucket (frontend, poster, data), menghapus stack `eventory` beserta Lambda, CloudFront, alarm, dan topik SNS, lalu menghapus bucket artefak deploy. Cek di CloudFormation bahwa stack `eventory` sudah hilang, lalu klik **End Lab**.
 
 Kalau `deploy.sh` gagal, buka CloudFormation > stack `eventory` > tab **Events** untuk melihat resource mana yang ditolak sandbox.
 
