@@ -13,3 +13,4 @@ __pycache__/
 
 # output deploy (berbeda di tiap akun)
 .stack-outputs.env
+docs/demo-script.md
