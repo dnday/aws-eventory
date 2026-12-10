@@ -121,7 +121,7 @@ $("logout-btn").onclick = () => {
 
 
 // ------------------------------------------------------------------ acara tersimpan (peserta)
-// ponytail: disimpan di browser per akun; pindah ke S3 (users/{email}.json) kalau perlu lintas perangkat
+// Catatan: disimpan di browser per akun; pindah ke S3 (users/{email}.json) kalau perlu lintas perangkat
 const savedKey = () => "eventory-saved-" + (Auth.user()?.sub || "");
 function savedIds() {
   try { return new Set(JSON.parse(localStorage.getItem(savedKey())) || []); } catch (e) { return new Set(); }
