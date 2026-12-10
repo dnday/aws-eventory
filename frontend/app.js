@@ -102,6 +102,12 @@ $("auth-form").addEventListener("submit", async (ev) => {
   }
 });
 
+function afterLogin() {
+  $("auth-form").reset();
+  say("message", "");
+  if (location.hash === "#dasbor") route(); else location.hash = "dasbor";
+}
+
 document.querySelectorAll(".tab").forEach((t) => (t.onclick = () => setAuthMode(t.dataset.tab)));
 $("login-btn").onclick = () => { $("auth-panel").hidden = false; setAuthMode("login"); $("auth-email").focus(); };
 $("auth-close").onclick = () => { $("auth-panel").hidden = true; };
