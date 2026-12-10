@@ -2,25 +2,15 @@ AWSTemplateFormatVersion: "2010-09-09"
 Transform: AWS::Serverless-2016-10-31
 Description: >
   Eventory - platform tiket acara kampus (seminar, workshop, konser, lomba).
-  Track C Serverless untuk sandbox AWS Academy Cloud Foundations: Lambda Function URL + S3 (data
-  JSON dan poster) + CloudFront, CloudWatch Logs, CloudWatch Alarm + SNS. Semua Lambda memakai
-  LabRole karena sandbox tidak mengizinkan membuat IAM role.
+  Track C Serverless: API Gateway (HTTP API) + Lambda + DynamoDB + Cognito, poster di S3 + CloudFront,
+  CloudWatch (Logs, Alarm, Dashboard) + SNS, X-Ray, dan AWS Budgets. Semua dipilih dalam batas Free Tier.
 
 Parameters:
   AlertEmail:
     Type: String
-    Description: Email penerima notifikasi alarm
+    Description: Email penerima notifikasi alarm dan budget
     AllowedPattern: "^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$"
     ConstraintDescription: harus berupa alamat email
-  TokenSecret:
-    Type: String
-    NoEcho: true
-    MinLength: 32
-    Description: Kunci HMAC untuk menandatangani token login (dibuat acak oleh scripts/deploy.sh)
-  GoogleClientId:
-    Type: String
-    Default: ""
-    Description: OAuth Client ID Google untuk "Masuk dengan Google" (kosong = fitur mati)
 
 Globals:
   Function:
@@ -28,24 +18,38 @@ Globals:
     Handler: handler.lambda_handler
     Timeout: 10
     MemorySize: 128
-    Environment:
-      Variables:
-        DATA_BUCKET: !Ref DataBucket
-        TOKEN_SECRET: !Ref TokenSecret
+    Tracing: Active   # X-Ray, gratis sampai 100 ribu trace per bulan
 
 Resources:
   # ---------------------------------------------------------------- data
-  DataBucket:   # data acara (events/) dan akun (users/), tidak pernah dibaca publik
-    Type: AWS::S3::Bucket
+  EventsTable:
+    Type: AWS::DynamoDB::Table
     Properties:
-      PublicAccessBlockConfiguration:
-        BlockPublicAcls: true
-        BlockPublicPolicy: true
-        IgnorePublicAcls: true
-        RestrictPublicBuckets: true
-      OwnershipControls:
-        Rules:
-          - ObjectOwnership: BucketOwnerEnforced
+      TableName: eventory-events
+      # Provisioned 2 RCU/2 WCU untuk tabel dan tiap GSI (total 6/6), di bawah kuota always-free 25/25.
+      BillingMode: PROVISIONED
+      ProvisionedThroughput: {ReadCapacityUnits: 2, WriteCapacityUnits: 2}
+      AttributeDefinitions:
+        - {AttributeName: eventId, AttributeType: S}
+        - {AttributeName: status, AttributeType: S}
+        - {AttributeName: organizerId, AttributeType: S}
+        - {AttributeName: startAt, AttributeType: S}
+      KeySchema:
+        - {AttributeName: eventId, KeyType: HASH}
+      GlobalSecondaryIndexes:
+        - IndexName: byStatus          # katalog publik: acara PUBLISHED urut tanggal
+          KeySchema:
+            - {AttributeName: status, KeyType: HASH}
+            - {AttributeName: startAt, KeyType: RANGE}
+          Projection: {ProjectionType: ALL}
+          ProvisionedThroughput: {ReadCapacityUnits: 2, WriteCapacityUnits: 2}
+        - IndexName: byOrganizer       # dasbor penyelenggara: acara milik sendiri
+          KeySchema:
+            - {AttributeName: organizerId, KeyType: HASH}
+            - {AttributeName: startAt, KeyType: RANGE}
+          Projection: {ProjectionType: ALL}
+          ProvisionedThroughput: {ReadCapacityUnits: 2, WriteCapacityUnits: 2}
+      SSESpecification: {SSEEnabled: false}   # tetap terenkripsi dengan kunci milik AWS (gratis), bukan KMS berbayar
 
   PhotoBucket:
     Type: AWS::S3::Bucket
@@ -77,74 +81,128 @@ Resources:
         Rules:
           - ObjectOwnership: BucketOwnerEnforced
 
-  # ---------------------------------------------------------------- services
-  AuthLogs:
-    Type: AWS::Logs::LogGroup
+  # ---------------------------------------------------------------- akun (Cognito, gratis sampai 10 ribu MAU)
+  UserPool:
+    Type: AWS::Cognito::UserPool
     Properties:
-      LogGroupName: /aws/lambda/eventory-auth-service
-      RetentionInDays: 14
+      UserPoolName: eventory-users
+      UserPoolTier: LITE
+      UsernameAttributes: [email]
+      Policies:
+        PasswordPolicy:
+          MinimumLength: 8
+          RequireLowercase: true
+          RequireNumbers: true
+          RequireUppercase: false
+          RequireSymbols: false
+      AccountRecoverySetting:
+        RecoveryMechanisms:
+          - {Name: verified_email, Priority: 1}
 
-  AuthFunction:
+  UserPoolClient:
+    Type: AWS::Cognito::UserPoolClient
+    Properties:
+      ClientName: eventory-web
+      UserPoolId: !Ref UserPool
+      GenerateSecret: false                      # aplikasi browser tidak bisa menyimpan secret
+      ExplicitAuthFlows: [ALLOW_USER_PASSWORD_AUTH, ALLOW_REFRESH_TOKEN_AUTH]
+      PreventUserExistenceErrors: ENABLED        # login gagal tidak membocorkan email terdaftar
+      IdTokenValidity: 60
+      AccessTokenValidity: 60
+      TokenValidityUnits: {IdToken: minutes, AccessToken: minutes}
+
+  OrganizerGroup:
+    Type: AWS::Cognito::UserPoolGroup
+    Properties:
+      GroupName: penyelenggara
+      Description: Boleh membuat dan mengelola acara
+      UserPoolId: !Ref UserPool
+
+  PreSignUpFunction:
     Type: AWS::Serverless::Function
     Properties:
-      Role: !Sub arn:aws:iam::${AWS::AccountId}:role/LabRole   # sandbox tidak bisa membuat role
-      FunctionUrlConfig:   # endpoint HTTPS publik langsung ke Lambda (pengganti API Gateway)
-        AuthType: NONE
-        Cors:
-          AllowOrigins: ["*"]
-          AllowMethods: ["*"]
-          AllowHeaders: [content-type, authorization]
-          MaxAge: 600
-      FunctionName: eventory-auth-service
-      Description: Daftar dan masuk akun (pengganti Cognito)
-      CodeUri: services/auth-service/src/
-      Environment:
-        Variables:
-          GOOGLE_CLIENT_ID: !Ref GoogleClientId
-      MemorySize: 256   # hash PBKDF2 butuh CPU, memori lebih besar = CPU lebih cepat
-      LoggingConfig:
-        LogGroup: !Ref AuthLogs
+      FunctionName: eventory-presignup
+      Description: Trigger Cognito PreSignUp, mengaktifkan akun baru
+      CodeUri: services/presignup/src/
+      Tracing: PassThrough
+      Events:
+        SignUp:
+          Type: Cognito
+          Properties:
+            UserPool: !Ref UserPool
+            Trigger: PreSignUp
 
+  # ---------------------------------------------------------------- API
+  HttpApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      Description: API Eventory (acara dan upload poster)
+      DefaultRouteSettings:      # batas request per detik untuk semua route
+        ThrottlingBurstLimit: 50
+        ThrottlingRateLimit: 20
+      CorsConfiguration:
+        AllowOrigins: [!Sub "https://${Distribution.DomainName}"]
+        AllowMethods: [GET, POST, PUT, DELETE, OPTIONS]
+        AllowHeaders: [content-type, authorization]
+        MaxAge: 600
+      Auth:
+        DefaultAuthorizer: Cognito
+        Authorizers:
+          Cognito:
+            IdentitySource: $request.header.Authorization
+            JwtConfiguration:
+              issuer: !Sub https://cognito-idp.${AWS::Region}.amazonaws.com/${UserPool}
+              audience: [!Ref UserPoolClient]
+
+  # ---------------------------------------------------------------- services (1 IAM role per Lambda)
   EventLogs:
     Type: AWS::Logs::LogGroup
     Properties:
       LogGroupName: /aws/lambda/eventory-event-service
-      RetentionInDays: 14
+      RetentionInDays: 7
 
   EventFunction:
     Type: AWS::Serverless::Function
     Properties:
-      Role: !Sub arn:aws:iam::${AWS::AccountId}:role/LabRole   # sandbox tidak bisa membuat role
-      FunctionUrlConfig:
-        AuthType: NONE
-        Cors:
-          AllowOrigins: ["*"]
-          AllowMethods: ["*"]
-          AllowHeaders: [content-type, authorization]
-          MaxAge: 600
       FunctionName: eventory-event-service
       Description: CRUD data acara
       CodeUri: services/event-service/src/
       LoggingConfig:
         LogGroup: !Ref EventLogs
+      Environment:
+        Variables:
+          EVENTS_TABLE: !Ref EventsTable
+      Policies:
+        - DynamoDBCrudPolicy: {TableName: !Ref EventsTable}   # hanya tabel acara
+      Events:
+        ListEvents:
+          Type: HttpApi
+          Properties: {ApiId: !Ref HttpApi, Path: "/events", Method: GET, Auth: {Authorizer: NONE}}
+        GetEvent:
+          Type: HttpApi
+          Properties: {ApiId: !Ref HttpApi, Path: "/events/{id}", Method: GET, Auth: {Authorizer: NONE}}
+        CreateEvent:
+          Type: HttpApi
+          Properties: {ApiId: !Ref HttpApi, Path: "/events", Method: POST}
+        UpdateEvent:
+          Type: HttpApi
+          Properties: {ApiId: !Ref HttpApi, Path: "/events/{id}", Method: PUT}
+        DeleteEvent:
+          Type: HttpApi
+          Properties: {ApiId: !Ref HttpApi, Path: "/events/{id}", Method: DELETE}
+        MyEvents:
+          Type: HttpApi
+          Properties: {ApiId: !Ref HttpApi, Path: "/me/events", Method: GET}
 
   MediaLogs:
     Type: AWS::Logs::LogGroup
     Properties:
       LogGroupName: /aws/lambda/eventory-media-service
-      RetentionInDays: 14
+      RetentionInDays: 7
 
   MediaFunction:
     Type: AWS::Serverless::Function
     Properties:
-      Role: !Sub arn:aws:iam::${AWS::AccountId}:role/LabRole   # sandbox tidak bisa membuat role
-      FunctionUrlConfig:
-        AuthType: NONE
-        Cors:
-          AllowOrigins: ["*"]
-          AllowMethods: ["*"]
-          AllowHeaders: [content-type, authorization]
-          MaxAge: 600
       FunctionName: eventory-media-service
       Description: Presigned URL untuk upload poster acara ke S3
       CodeUri: services/media-service/src/
@@ -154,31 +212,15 @@ Resources:
         Variables:
           PHOTO_BUCKET: !Ref PhotoBucket
           PHOTO_BASE_URL: !Sub https://${Distribution.DomainName}
-
-  # Function URL publik butuh izin InvokeFunctionUrl (dibuat SAM) dan InvokeFunction (di bawah)
-  AuthUrlInvoke:
-    Type: AWS::Lambda::Permission
-    Properties:
-      Action: lambda:InvokeFunction
-      FunctionName: !Ref AuthFunction
-      Principal: "*"
-      InvokedViaFunctionUrl: true
-
-  EventUrlInvoke:
-    Type: AWS::Lambda::Permission
-    Properties:
-      Action: lambda:InvokeFunction
-      FunctionName: !Ref EventFunction
-      Principal: "*"
-      InvokedViaFunctionUrl: true
-
-  MediaUrlInvoke:
-    Type: AWS::Lambda::Permission
-    Properties:
-      Action: lambda:InvokeFunction
-      FunctionName: !Ref MediaFunction
-      Principal: "*"
-      InvokedViaFunctionUrl: true
+      Policies:
+        - Statement:   # hanya boleh menaruh objek di folder photos/ bucket poster
+            - Effect: Allow
+              Action: s3:PutObject
+              Resource: !Sub ${PhotoBucket.Arn}/photos/*
+      Events:
+        Upload:
+          Type: HttpApi
+          Properties: {ApiId: !Ref HttpApi, Path: "/uploads", Method: POST}
 
   # ---------------------------------------------------------------- CDN (HTTPS, bucket tetap privat)
   CloudFrontOAC:
@@ -258,7 +300,7 @@ Resources:
               StringEquals:
                 AWS:SourceArn: !Sub arn:aws:cloudfront::${AWS::AccountId}:distribution/${Distribution}
 
-  # ---------------------------------------------------------------- monitoring
+  # ---------------------------------------------------------------- monitoring (CloudWatch + SNS)
   AlertTopic:
     Type: AWS::SNS::Topic
     Properties:
@@ -275,8 +317,7 @@ Resources:
       Namespace: AWS/Lambda
       MetricName: Errors
       Dimensions:
-        - Name: FunctionName
-          Value: !Ref EventFunction
+        - {Name: FunctionName, Value: !Ref EventFunction}
       Statistic: Sum
       Period: 300
       EvaluationPeriods: 1
@@ -284,6 +325,7 @@ Resources:
       ComparisonOperator: GreaterThanOrEqualToThreshold
       TreatMissingData: notBreaching
       AlarmActions: [!Ref AlertTopic]
+      OKActions: [!Ref AlertTopic]
 
   MediaErrorsAlarm:
     Type: AWS::CloudWatch::Alarm
@@ -293,8 +335,7 @@ Resources:
       Namespace: AWS/Lambda
       MetricName: Errors
       Dimensions:
-        - Name: FunctionName
-          Value: !Ref MediaFunction
+        - {Name: FunctionName, Value: !Ref MediaFunction}
       Statistic: Sum
       Period: 300
       EvaluationPeriods: 1
@@ -302,17 +343,17 @@ Resources:
       ComparisonOperator: GreaterThanOrEqualToThreshold
       TreatMissingData: notBreaching
       AlarmActions: [!Ref AlertTopic]
+      OKActions: [!Ref AlertTopic]
 
-  AuthErrorsAlarm:
+  Api5xxAlarm:
     Type: AWS::CloudWatch::Alarm
     Properties:
-      AlarmName: eventory-auth-service-errors
-      AlarmDescription: Lambda auth-service mengalami error dalam 5 menit terakhir
-      Namespace: AWS/Lambda
-      MetricName: Errors
+      AlarmName: eventory-api-5xx
+      AlarmDescription: API Gateway mengembalikan error 5xx (Lambda gagal atau ter-throttle)
+      Namespace: AWS/ApiGateway
+      MetricName: 5xx
       Dimensions:
-        - Name: FunctionName
-          Value: !Ref AuthFunction
+        - {Name: ApiId, Value: !Ref HttpApi}
       Statistic: Sum
       Period: 300
       EvaluationPeriods: 1
@@ -320,17 +361,113 @@ Resources:
       ComparisonOperator: GreaterThanOrEqualToThreshold
       TreatMissingData: notBreaching
       AlarmActions: [!Ref AlertTopic]
+      OKActions: [!Ref AlertTopic]
+
+  Dashboard:   # gratis sampai 3 dashboard
+    Type: AWS::CloudWatch::Dashboard
+    Properties:
+      DashboardName: eventory
+      DashboardBody: !Sub |
+        {"widgets": [
+          {"type": "metric", "x": 0, "y": 0, "width": 12, "height": 6, "properties": {
+            "title": "API Gateway: request dan error", "region": "${AWS::Region}", "stat": "Sum", "period": 300,
+            "metrics": [["AWS/ApiGateway", "Count", "ApiId", "${HttpApi}"], [".", "4xx", ".", "."], [".", "5xx", ".", "."]]}},
+          {"type": "metric", "x": 12, "y": 0, "width": 12, "height": 6, "properties": {
+            "title": "API Gateway: latency (ms)", "region": "${AWS::Region}", "period": 300,
+            "metrics": [["AWS/ApiGateway", "Latency", "ApiId", "${HttpApi}", {"stat": "p90"}], ["...", {"stat": "Average"}]]}},
+          {"type": "metric", "x": 0, "y": 6, "width": 12, "height": 6, "properties": {
+            "title": "Lambda: invocations, errors, throttles", "region": "${AWS::Region}", "stat": "Sum", "period": 300,
+            "metrics": [["AWS/Lambda", "Invocations", "FunctionName", "${EventFunction}"], [".", "Errors", ".", "."], [".", "Throttles", ".", "."],
+                        [".", "Invocations", ".", "${MediaFunction}"], [".", "Errors", ".", "."]]}},
+          {"type": "metric", "x": 12, "y": 6, "width": 12, "height": 6, "properties": {
+            "title": "Lambda: durasi event-service (ms)", "region": "${AWS::Region}", "period": 300,
+            "metrics": [["AWS/Lambda", "Duration", "FunctionName", "${EventFunction}", {"stat": "Average"}], ["...", {"stat": "Maximum"}]]}},
+          {"type": "metric", "x": 0, "y": 12, "width": 12, "height": 6, "properties": {
+            "title": "DynamoDB: kapasitas terpakai (kuota 2/2)", "region": "${AWS::Region}", "stat": "Sum", "period": 60,
+            "metrics": [["AWS/DynamoDB", "ConsumedReadCapacityUnits", "TableName", "${EventsTable}"], [".", "ConsumedWriteCapacityUnits", ".", "."]]}},
+          {"type": "alarm", "x": 12, "y": 12, "width": 12, "height": 6, "properties": {
+            "title": "Alarm", "alarms": ["${EventErrorsAlarm.Arn}", "${MediaErrorsAlarm.Arn}", "${Api5xxAlarm.Arn}"]}}
+        ]}
+
+  # ---------------------------------------------------------------- biaya: batas USD 1 dengan pemutus otomatis
+  CostGuardTopic:   # terpisah dari AlertTopic supaya alarm biasa tidak ikut mematikan aplikasi
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: eventory-cost-guard
+
+  CostGuardTopicPolicy:
+    Type: AWS::SNS::TopicPolicy
+    Properties:
+      Topics: [!Ref CostGuardTopic]
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: {Service: budgets.amazonaws.com}
+            Action: sns:Publish
+            Resource: !Ref CostGuardTopic
+            Condition:
+              StringEquals: {aws:SourceAccount: !Ref AWS::AccountId}
+
+  CostGuardFunction:   # mematikan API dan Lambda begitu biaya mendekati batas
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: eventory-cost-guard
+      Description: Pemutus biaya, dipicu AWS Budgets lewat SNS
+      CodeUri: services/cost-guard/src/
+      Tracing: PassThrough
+      Environment:
+        Variables:
+          FUNCTIONS: !Sub ${EventFunction},${MediaFunction}
+          API_ID: !Ref HttpApi
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: lambda:PutFunctionConcurrency
+              Resource:
+                - !GetAtt EventFunction.Arn
+                - !GetAtt MediaFunction.Arn
+            - Effect: Allow
+              Action: apigateway:PATCH
+              Resource: !Sub arn:aws:apigateway:${AWS::Region}::/apis/${HttpApi}/stages/*
+      Events:
+        Budget:
+          Type: SNS
+          Properties: {Topic: !Ref CostGuardTopic}
+
+  CostBudget:   # 2 budget pertama gratis
+    Type: AWS::Budgets::Budget
+    Properties:
+      Budget:
+        BudgetName: eventory-max-1usd
+        BudgetType: COST
+        TimeUnit: MONTHLY
+        BudgetLimit: {Amount: 1, Unit: USD}
+      NotificationsWithSubscribers:
+        - Notification:   # email begitu ada biaya sungguhan sebesar USD 0.01
+            NotificationType: ACTUAL
+            ComparisonOperator: GREATER_THAN
+            Threshold: 1
+            ThresholdType: PERCENTAGE
+          Subscribers:
+            - {SubscriptionType: EMAIL, Address: !Ref AlertEmail}
+        - Notification:   # USD 0.50: putus otomatis (data Budgets terlambat beberapa jam, jadi ada jarak aman ke USD 1)
+            NotificationType: ACTUAL
+            ComparisonOperator: GREATER_THAN
+            Threshold: 50
+            ThresholdType: PERCENTAGE
+          Subscribers:
+            - {SubscriptionType: SNS, Address: !Ref CostGuardTopic}
+            - {SubscriptionType: EMAIL, Address: !Ref AlertEmail}
 
 Outputs:
-  AuthUrl:
-    Description: Function URL auth-service (/auth/register, /auth/login)
-    Value: !GetAtt AuthFunctionUrl.FunctionUrl
-  EventsUrl:
-    Description: Function URL event-service (/events, /events/{id}, /me/events)
-    Value: !GetAtt EventFunctionUrl.FunctionUrl
-  MediaUrl:
-    Description: Function URL media-service (/uploads)
-    Value: !GetAtt MediaFunctionUrl.FunctionUrl
+  ApiUrl:
+    Description: URL API Gateway (/events, /events/{id}, /me/events, /uploads)
+    Value: !Sub https://${HttpApi}.execute-api.${AWS::Region}.amazonaws.com
+  UserPoolId:
+    Value: !Ref UserPool
+  UserPoolClientId:
+    Value: !Ref UserPoolClient
   WebsiteUrl:
     Description: URL frontend (HTTPS lewat CloudFront)
     Value: !Sub https://${Distribution.DomainName}
@@ -340,7 +477,9 @@ Outputs:
     Value: !Ref FrontendBucket
   PhotoBucketName:
     Value: !Ref PhotoBucket
-  DataBucketName:
-    Value: !Ref DataBucket
+  EventsTableName:
+    Value: !Ref EventsTable
   AlertTopicArn:
     Value: !Ref AlertTopic
+  DashboardUrl:
+    Value: !Sub https://${AWS::Region}.console.aws.amazon.com/cloudwatch/home?region=${AWS::Region}#dashboards/dashboard/eventory

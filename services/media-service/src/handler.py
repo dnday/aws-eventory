@@ -1,27 +1,23 @@
 """media-service: membuat presigned URL supaya browser bisa upload poster acara langsung ke S3."""
-import base64, hashlib, hmac, json, os, time, uuid
+import json, os, uuid
 import boto3
 from botocore.config import Config
 
-s3 = boto3.client("s3", config=Config(signature_version="s3v4"))
+# endpoint regional: bucket baru di luar us-east-1 dialihkan (307) jika lewat endpoint global s3.amazonaws.com
+REGION = os.environ.get("AWS_REGION", "us-east-1")
+s3 = boto3.client("s3", region_name=REGION, endpoint_url=f"https://s3.{REGION}.amazonaws.com",
+                  config=Config(signature_version="s3v4", s3={"addressing_style": "virtual"}))
 BUCKET = os.environ["PHOTO_BUCKET"]
 BASE_URL = os.environ["PHOTO_BASE_URL"].rstrip("/")
 TYPES = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp"}
 EXPIRES = 300  # detik
-SECRET = os.environ["TOKEN_SECRET"].encode()
 
 def resp(code, body):
     return {"statusCode": code, "headers": {"Content-Type": "application/json"}, "body": json.dumps(body)}
 
 def caller(event):
-    """sub dari token auth-service di header Authorization; None jika tidak valid (sama dengan event-service)."""
-    token = (event.get("headers") or {}).get("authorization", "").removeprefix("Bearer ")
-    payload, _, sig = token.partition(".")
-    good = hmac.new(SECRET, payload.encode(), hashlib.sha256).hexdigest()
-    if not payload or not hmac.compare_digest(sig, good):
-        return None
-    claims = json.loads(base64.urlsafe_b64decode(payload))
-    return claims["sub"] if claims["exp"] >= time.time() else None
+    """sub dari klaim ID token Cognito yang sudah diverifikasi authorizer JWT API Gateway; None jika tidak ada."""
+    return ((event["requestContext"].get("authorizer") or {}).get("jwt", {}).get("claims") or {}).get("sub")
 
 def lambda_handler(event, context):
     uid = caller(event)

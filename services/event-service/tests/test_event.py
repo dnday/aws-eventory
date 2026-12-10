@@ -1,45 +1,42 @@
-"""Unit test event-service dengan S3 tiruan (moto). Jalankan: pytest services"""
-import base64
-import hashlib
-import hmac
+"""Unit test event-service dengan DynamoDB tiruan (moto). Jalankan: pytest services"""
 import importlib.util
 import json
 import os
-import time
 
 import boto3
 import pytest
 from moto import mock_aws
 
 SRC = os.path.join(os.path.dirname(__file__), "..", "src", "handler.py")
-os.environ.update(DATA_BUCKET="eventory-data-test", TOKEN_SECRET="rahasia-uji",
+os.environ.update(EVENTS_TABLE="eventory-events-test",
                   AWS_DEFAULT_REGION="us-east-1", AWS_ACCESS_KEY_ID="test", AWS_SECRET_ACCESS_KEY="test")
-
-
-def token(sub, org, exp=None, secret=b"rahasia-uji"):
-    """Token dengan format yang sama seperti buatan auth-service."""
-    claims = {"sub": sub, "email": f"{sub}@uji.test", "org": org, "exp": exp or int(time.time()) + 3600}
-    payload = base64.urlsafe_b64encode(json.dumps(claims).encode()).decode()
-    return payload + "." + hmac.new(secret, payload.encode(), hashlib.sha256).hexdigest()
 
 
 @pytest.fixture
 def h():
     with mock_aws():
-        boto3.client("s3").create_bucket(Bucket="eventory-data-test")
+        gsi = lambda name, pk: {"IndexName": name, "Projection": {"ProjectionType": "ALL"},
+                                "KeySchema": [{"AttributeName": pk, "KeyType": "HASH"},
+                                              {"AttributeName": "startAt", "KeyType": "RANGE"}]}
+        boto3.client("dynamodb").create_table(
+            TableName="eventory-events-test", BillingMode="PAY_PER_REQUEST",
+            AttributeDefinitions=[{"AttributeName": a, "AttributeType": "S"}
+                                  for a in ("eventId", "status", "organizerId", "startAt")],
+            KeySchema=[{"AttributeName": "eventId", "KeyType": "HASH"}],
+            GlobalSecondaryIndexes=[gsi("byStatus", "status"), gsi("byOrganizer", "organizerId")])
         spec = importlib.util.spec_from_file_location("event_handler", SRC)
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
         yield module
 
 
-def call(h, method, item_id=None, body=None, user="org-a", org=True, path=None, auth=None):
-    event = {"requestContext": {"http": {"method": method,
-                                         "path": path or ("/events/" + item_id if item_id else "/events")}},
-             "headers": {},
-             "body": json.dumps(body) if body is not None else None}
-    if auth or user:
-        event["headers"]["authorization"] = "Bearer " + (auth or token(user, org))
+def call(h, method, item_id=None, body=None, user="org-a", org=True, path=None):
+    """Event seperti yang dikirim API Gateway HTTP API; klaim JWT hanya ada jika user login."""
+    ctx = {"http": {"method": method, "path": path or ("/events/" + item_id if item_id else "/events")}}
+    if user:
+        ctx["authorizer"] = {"jwt": {"claims": {"sub": user, "email": f"{user}@uji.test",
+                                                "cognito:groups": "[penyelenggara]" if org else ""}}}
+    event = {"requestContext": ctx, "headers": {}, "body": json.dumps(body) if body is not None else None}
     res = h.lambda_handler(event, None)
     return res["statusCode"], json.loads(res["body"]) if res["body"] else None
 
@@ -114,7 +111,7 @@ def test_only_owner_can_modify(h):
 
 def test_quota_not_below_sold(h):
     _, e = call(h, "POST", body=NEW)
-    h.save({**h.load(e["eventId"])[0], "sold": 30})  # disimulasikan dari service pemesanan
+    h.save({**h.load(e["eventId"]), "sold": 30})  # disimulasikan dari service pemesanan
     assert call(h, "PUT", e["eventId"], {"quota": 20})[0] == 409
     assert call(h, "PUT", e["eventId"], {"quota": 30})[0] == 200
 
@@ -138,17 +135,19 @@ def test_not_found(h):
     assert call(h, "DELETE", "tidak-ada")[0] == 404
 
 
-def test_rejects_forged_or_expired_token(h):
-    assert call(h, "POST", body=NEW, auth=token("org-a", True, secret=b"tebakan"))[0] == 401
-    assert call(h, "POST", body=NEW, auth=token("org-a", True, exp=int(time.time()) - 1))[0] == 401
-    assert call(h, "POST", body=NEW, auth="bukan-token")[0] == 401
+def test_organizer_group_parsed_from_claims(h):
+    ctx = lambda groups: {"requestContext": {"authorizer": {"jwt": {"claims": {"sub": "x", "cognito:groups": groups}}}}}
+    assert h.caller(ctx("[penyelenggara]")) == ("x", True)
+    assert h.caller(ctx("[peserta penyelenggara]")) == ("x", True)
+    assert h.caller(ctx("[penyelenggara-palsu]")) == ("x", False)
+    assert h.caller({"requestContext": {}}) == (None, False)
 
 
 def test_update_rejected_if_changed_meanwhile(h):
     _, e = call(h, "POST", body=NEW)
     real_load = h.load
     stale = real_load(e["eventId"])
-    h.save({**stale[0], "price": 1})       # request lain mengubah acara di antara baca dan tulis
+    h.save({**stale, "price": 1, "updatedAt": "2099-01-01T00:00:00"})  # request lain mengubah acara di antara baca dan tulis
     h.load = lambda _id: stale
     try:
         assert call(h, "PUT", e["eventId"], {"price": 2})[0] == 409

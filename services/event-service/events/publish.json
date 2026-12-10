@@ -5,11 +5,18 @@
     "http": {
       "method": "PUT",
       "path": "/events/GANTI-DENGAN-eventId"
+    },
+    "authorizer": {
+      "jwt": {
+        "claims": {
+          "sub": "GANTI-DENGAN-SUB-USER-COGNITO",
+          "email": "hmti@contoh.ac.id",
+          "cognito:groups": "[penyelenggara]"
+        }
+      }
     }
   },
   "isBase64Encoded": false,
   "body": "{\"status\": \"PUBLISHED\", \"quota\": 200}",
-  "headers": {
-    "authorization": "Bearer GANTI-DENGAN-TOKEN-DARI-/auth/login"
-  }
+  "headers": {}
 }

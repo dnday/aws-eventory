@@ -5,10 +5,17 @@
     "http": {
       "method": "GET",
       "path": "/me/events"
+    },
+    "authorizer": {
+      "jwt": {
+        "claims": {
+          "sub": "GANTI-DENGAN-SUB-USER-COGNITO",
+          "email": "hmti@contoh.ac.id",
+          "cognito:groups": "[penyelenggara]"
+        }
+      }
     }
   },
   "isBase64Encoded": false,
-  "headers": {
-    "authorization": "Bearer GANTI-DENGAN-TOKEN-DARI-/auth/login"
-  }
+  "headers": {}
 }

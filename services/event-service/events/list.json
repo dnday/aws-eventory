@@ -7,5 +7,6 @@
       "path": "/events"
     }
   },
-  "isBase64Encoded": false
+  "isBase64Encoded": false,
+  "headers": {}
 }

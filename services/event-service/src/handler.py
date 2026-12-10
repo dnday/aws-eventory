@@ -1,11 +1,12 @@
-import base64, hashlib, hmac, json, os, re, time, uuid
+"""event-service: CRUD acara di DynamoDB, di belakang API Gateway (HTTP API) + authorizer JWT Cognito."""
+import base64, json, os, re, uuid
 from datetime import datetime, timezone
 import boto3
+from boto3.dynamodb.conditions import Key
 from botocore.exceptions import ClientError
 
-s3 = boto3.client("s3")
-BUCKET = os.environ["DATA_BUCKET"]
-SECRET = os.environ["TOKEN_SECRET"].encode()
+table = boto3.resource("dynamodb").Table(os.environ["EVENTS_TABLE"])
+ORGANIZER_GROUP = "penyelenggara"
 CATEGORY = {"SEMINAR", "WORKSHOP", "KONSER", "LOMBA", "LAINNYA"}
 STATUS = {"DRAFT", "PUBLISHED", "CANCELLED"}
 NEXT_STATUS = {"DRAFT": {"DRAFT", "PUBLISHED"}, "PUBLISHED": {"PUBLISHED", "CANCELLED"}, "CANCELLED": set()}
@@ -16,44 +17,39 @@ EVENT_ID = re.compile(r"[0-9a-f-]{36}")
 def resp(code, body=None):
     return {"statusCode": code,
             "headers": {"Content-Type": "application/json"},
-            "body": "" if body is None else json.dumps(body)}
+            "body": "" if body is None else json.dumps(body, default=int)}  # angka DynamoDB = Decimal
 
 def caller(event):
-    """(sub, is_organizer) dari token auth-service di header Authorization; (None, False) jika tidak valid."""
-    # sama dengan media-service; disalin karena tiap Lambda di-zip dari foldernya sendiri
-    token = (event.get("headers") or {}).get("authorization", "").removeprefix("Bearer ")
-    payload, _, sig = token.partition(".")
-    good = hmac.new(SECRET, payload.encode(), hashlib.sha256).hexdigest()
-    if not payload or not hmac.compare_digest(sig, good):
-        return None, False
-    claims = json.loads(base64.urlsafe_b64decode(payload))
-    if claims["exp"] < time.time():
-        return None, False
-    return claims["sub"], claims.get("org") is True
+    """(sub, is_organizer) dari klaim ID token Cognito yang sudah diverifikasi API Gateway; (None, False) jika tamu."""
+    claims = (event["requestContext"].get("authorizer") or {}).get("jwt", {}).get("claims") or {}
+    groups = str(claims.get("cognito:groups", "")).strip("[]").replace(",", " ").split()
+    return claims.get("sub"), ORGANIZER_GROUP in groups
 
-# ---------------------------------------------------------------- penyimpanan: satu objek JSON per acara di S3
-def key(event_id):
-    return f"events/{event_id}.json"
-
+# ---------------------------------------------------------------- penyimpanan: tabel DynamoDB, kunci eventId
 def load(event_id):
-    """(item, etag) atau (None, None) jika tidak ada."""
+    """Item acara atau None."""
     if not event_id or not EVENT_ID.fullmatch(event_id):
-        return None, None
-    try:
-        obj = s3.get_object(Bucket=BUCKET, Key=key(event_id))
-    except s3.exceptions.NoSuchKey:
-        return None, None
-    return json.loads(obj["Body"].read()), obj["ETag"]
+        return None
+    return table.get_item(Key={"eventId": event_id}).get("Item")
 
-def save(item, **condition):
-    s3.put_object(Bucket=BUCKET, Key=key(item["eventId"]), Body=json.dumps(item),
-                  ContentType="application/json", **condition)
+def save(item, expected_updated_at=None):
+    """Tulis acara. expected_updated_at: tolak jika acara diubah request lain sejak dibaca (optimistic lock)."""
+    if expected_updated_at is None:
+        table.put_item(Item=item)
+    else:
+        table.put_item(Item=item, ConditionExpression="updatedAt = :u",
+                       ExpressionAttributeValues={":u": expected_updated_at})
 
-def load_all():
-    # ponytail: list + get per objek, O(n) request; cukup untuk ratusan acara, pindah ke DynamoDB jika tersedia
-    pages = s3.get_paginator("list_objects_v2").paginate(Bucket=BUCKET, Prefix="events/")
-    keys = [o["Key"] for p in pages for o in p.get("Contents", [])]
-    return [json.loads(s3.get_object(Bucket=BUCKET, Key=k)["Body"].read()) for k in keys]
+def query(index, key, value):
+    """Semua acara di GSI index dengan key=value, urut startAt."""
+    kwargs = {"IndexName": index, "KeyConditionExpression": Key(key).eq(value)}
+    items = []
+    while True:
+        page = table.query(**kwargs)
+        items += page["Items"]
+        if "LastEvaluatedKey" not in page:
+            return items
+        kwargs["ExclusiveStartKey"] = page["LastEvaluatedKey"]
 
 def invalid(body):
     if "category" in body and body["category"] not in CATEGORY:
@@ -93,14 +89,14 @@ def lambda_handler(event, context):
     if method == "GET" and parts == ["me", "events"]:
         if not uid:
             return resp(401, {"message": "login diperlukan"})
-        return resp(200, [e for e in load_all() if e.get("organizerId") == uid])
+        return resp(200, query("byOrganizer", "organizerId", uid))
 
     # katalog publik: draf tidak ditampilkan
     if method == "GET" and not event_id:
-        return resp(200, [e for e in load_all() if e.get("status") != "DRAFT"])
+        return resp(200, query("byStatus", "status", "PUBLISHED") + query("byStatus", "status", "CANCELLED"))
 
     if method == "GET":
-        item, _ = load(event_id)
+        item = load(event_id)
         if not item or item.get("status") == "DRAFT":
             return resp(404, {"message": "acara tidak ditemukan"})
         return resp(200, item)
@@ -118,11 +114,11 @@ def lambda_handler(event, context):
         item = {k: body[k] for k in FIELDS if k in body and k != "status"}
         item.update(eventId=str(uuid.uuid4()), organizerId=uid, status="DRAFT", sold=0,
                     createdAt=now, updatedAt=now)
-        save(item)
+        table.put_item(Item=item, ConditionExpression="attribute_not_exists(eventId)")
         return resp(201, item)
 
     # PUT dan DELETE: hanya penyelenggara pemilik acara
-    current, etag = load(event_id)
+    current = load(event_id)
     if not current:
         return resp(404, {"message": "acara tidak ditemukan"})
     if current.get("organizerId") != uid:
@@ -138,10 +134,10 @@ def lambda_handler(event, context):
         if "quota" in body and body["quota"] < current.get("sold", 0):
             return resp(409, {"message": "quota tidak boleh lebih kecil dari tiket yang sudah terjual"})
         item = {**current, **{k: body[k] for k in FIELDS if k in body}, "updatedAt": now}
-        try:  # IfMatch: tolak jika acara diubah request lain sejak dibaca (mencegah lost update)
-            save(item, IfMatch=etag)
+        try:  # tolak jika acara diubah request lain sejak dibaca (mencegah lost update)
+            save(item, expected_updated_at=current["updatedAt"])
         except ClientError as e:
-            if e.response["Error"]["Code"] in ("PreconditionFailed", "ConditionalRequestConflict"):
+            if e.response["Error"]["Code"] == "ConditionalCheckFailedException":
                 return resp(409, {"message": "acara baru saja diubah, muat ulang lalu coba lagi"})
             raise
         return resp(200, item)
@@ -149,7 +145,13 @@ def lambda_handler(event, context):
     if method == "DELETE":
         if current["status"] != "DRAFT":
             return resp(409, {"message": "hanya acara berstatus DRAFT yang bisa dihapus, batalkan acara yang sudah terbit"})
-        s3.delete_object(Bucket=BUCKET, Key=key(event_id))
+        try:  # kondisi dicek lagi di DynamoDB supaya acara yang baru diterbitkan tidak ikut terhapus
+            table.delete_item(Key={"eventId": event_id}, ConditionExpression="#s = :d",
+                              ExpressionAttributeNames={"#s": "status"}, ExpressionAttributeValues={":d": "DRAFT"})
+        except ClientError as e:
+            if e.response["Error"]["Code"] == "ConditionalCheckFailedException":
+                return resp(409, {"message": "acara baru saja diterbitkan, muat ulang halaman"})
+            raise
         return resp(204)
 
     return resp(405, {"message": "method tidak didukung"})

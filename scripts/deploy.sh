@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Deploy seluruh Eventory dari template.yaml (AWS SAM / CloudFormation), lalu upload frontend.
-# Jalankan dari CloudShell / VS Code IDE sandbox AWS Academy:   ALERT_EMAIL=emailkamu@contoh.com ./scripts/deploy.sh
+# Jalankan dari CloudShell atau terminal dengan AWS CLI:   ALERT_EMAIL=emailkamu@contoh.com ./scripts/deploy.sh
 # Aman dijalankan ulang: CloudFormation hanya menerapkan perubahan.
 set -euo pipefail
 
-REGION="${REGION:-us-east-1}"
+REGION="${REGION:-$(aws configure get region || echo us-east-1)}"
 STACK="${STACK:-eventory}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 export AWS_DEFAULT_REGION="$REGION"
@@ -37,18 +37,10 @@ aws cloudformation package --template-file "$ROOT/template.yaml" \
   --s3-bucket "$ARTIFACTS" --s3-prefix "$STACK" \
   --output-template-file "$ROOT/build/packaged.yaml" >/dev/null
 
-# Kunci token login dibuat sekali saat stack pertama dibuat; deploy ulang memakai nilai lama.
-PARAMS=("AlertEmail=$ALERT_EMAIL")
-# Opsional: GOOGLE_CLIENT_ID=xxx.apps.googleusercontent.com untuk tombol "Masuk dengan Google"
-[ -n "${GOOGLE_CLIENT_ID:-}" ] && PARAMS+=("GoogleClientId=$GOOGLE_CLIENT_ID")
-if ! aws cloudformation describe-stacks --stack-name "$STACK" >/dev/null 2>&1; then
-  PARAMS+=("TokenSecret=$(openssl rand -hex 32)")
-fi
-
 echo "[cfn] deploy stack $STACK (pertama kali sekitar 5-10 menit karena CloudFront)"
 aws cloudformation deploy --template-file "$ROOT/build/packaged.yaml" --stack-name "$STACK" \
   --capabilities CAPABILITY_IAM CAPABILITY_AUTO_EXPAND \
-  --parameter-overrides "${PARAMS[@]}" \
+  --parameter-overrides "AlertEmail=$ALERT_EMAIL" \
   --tags project=eventory \
   --no-fail-on-empty-changeset
 
@@ -57,37 +49,33 @@ out() {
   aws cloudformation describe-stacks --stack-name "$STACK" \
     --query "Stacks[0].Outputs[?OutputKey=='$1'].OutputValue" --output text
 }
-AUTH_URL=$(out AuthUrl); AUTH_URL=${AUTH_URL%/}
-EVENTS_URL=$(out EventsUrl); EVENTS_URL=${EVENTS_URL%/}
-MEDIA_URL=$(out MediaUrl); MEDIA_URL=${MEDIA_URL%/}
+API_URL=$(out ApiUrl)
 WEBSITE_URL=$(out WebsiteUrl)
 DIST_ID=$(out DistributionId)
 FRONTEND_BUCKET=$(out FrontendBucketName)
-GOOGLE_CLIENT_ID=$(aws cloudformation describe-stacks --stack-name "$STACK"   --query "Stacks[0].Parameters[?ParameterKey=='GoogleClientId'].ParameterValue" --output text)
-[ "$GOOGLE_CLIENT_ID" = "None" ] && GOOGLE_CLIENT_ID=""
+CLIENT_ID=$(out UserPoolClientId)
 cat > "$ROOT/.stack-outputs.env" <<EOF
 REGION=$REGION
 STACK=$STACK
-AUTH_URL=$AUTH_URL
-EVENTS_URL=$EVENTS_URL
-MEDIA_URL=$MEDIA_URL
+API_URL=$API_URL
 WEBSITE_URL=$WEBSITE_URL
 DIST_ID=$DIST_ID
 FRONTEND_BUCKET=$FRONTEND_BUCKET
 PHOTO_BUCKET=$(out PhotoBucketName)
-DATA_BUCKET=$(out DataBucketName)
+EVENTS_TABLE=$(out EventsTableName)
+USER_POOL_ID=$(out UserPoolId)
+CLIENT_ID=$CLIENT_ID
 EOF
 
-# 4. Upload frontend dengan config.js berisi alamat Function URL
+# 4. Upload frontend dengan config.js berisi alamat API dan Cognito
 echo "[s3] upload frontend ke $FRONTEND_BUCKET"
 TMP=$(mktemp -d)
 cp "$ROOT"/frontend/* "$TMP/"
 cat > "$TMP/config.js" <<EOF
 window.APP_CONFIG = {
-  authUrl: "$AUTH_URL",
-  eventsUrl: "$EVENTS_URL",
-  mediaUrl: "$MEDIA_URL",
-  googleClientId: "$GOOGLE_CLIENT_ID"
+  apiUrl: "$API_URL",
+  region: "$REGION",
+  userPoolClientId: "$CLIENT_ID"
 };
 EOF
 aws s3 sync "$TMP" "s3://$FRONTEND_BUCKET" --delete >/dev/null
@@ -98,7 +86,8 @@ echo "[cloudfront] cache di-refresh"
 echo
 echo "Selesai."
 echo "  Website : $WEBSITE_URL"
-echo "  API     : $EVENTS_URL (acara), $AUTH_URL (akun), $MEDIA_URL (poster)"
+echo "  API     : $API_URL"
+echo "  Dashboard CloudWatch: $(out DashboardUrl)"
 echo "Cek inbox $ALERT_EMAIL dan klik 'Confirm subscription' dari AWS Notifications agar alarm terkirim."
 echo "Jadikan akun penyelenggara: ./scripts/add_organizer.sh email@penyelenggara"
 echo "Lanjutkan dengan: ./scripts/smoke_test.sh"

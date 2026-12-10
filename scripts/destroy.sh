@@ -1,20 +1,20 @@
 #!/usr/bin/env bash
 # Hapus seluruh resource Eventory (stack CloudFormation + isi bucket) supaya kredit tidak terpakai.
-# Data acara, akun, dan poster ikut terhapus permanen.
+# Tabel DynamoDB (acara), Cognito User Pool (akun), dan poster ikut terhapus permanen.
 set -uo pipefail
-REGION="${REGION:-us-east-1}"
+REGION="${REGION:-$(aws configure get region || echo us-east-1)}"
 STACK="${STACK:-eventory}"
 export AWS_DEFAULT_REGION="$REGION"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 
-read -r -p "Hapus stack $STACK beserta data acara, poster, dan user? (ketik ya) " ans
+read -r -p "Hapus stack $STACK beserta tabel acara, akun Cognito, dan poster? (ketik ya) " ans
 [ "$ans" = "ya" ] || { echo "Dibatalkan."; exit 0; }
 
 out() {
   aws cloudformation describe-stacks --stack-name "$STACK" \
     --query "Stacks[0].Outputs[?OutputKey=='$1'].OutputValue" --output text 2>/dev/null
 }
-for key in FrontendBucketName PhotoBucketName DataBucketName; do
+for key in FrontendBucketName PhotoBucketName; do
   b=$(out "$key")
   [ -n "$b" ] && [ "$b" != "None" ] && aws s3 rm "s3://$b" --recursive >/dev/null && echo "Bucket $b dikosongkan"
 done

@@ -30,8 +30,7 @@ async function api(method, path, body) {
   const user = Auth.user();
   if (user) headers.Authorization = `Bearer ${user.token}`;
   if (body) headers["content-type"] = "application/json";
-  const base = path === "/uploads" ? CFG.mediaUrl : CFG.eventsUrl; // tiap service punya Function URL sendiri
-  const res = await fetch(base + path, { method, headers, body: body ? JSON.stringify(body) : undefined });
+  const res = await fetch(CFG.apiUrl + path, { method, headers, body: body ? JSON.stringify(body) : undefined });
   if (res.status === 401 && user) {
     Auth.signOut();
     route();
@@ -114,24 +113,6 @@ $("logout-btn").onclick = () => {
   if (location.hash === "#katalog") route(); else location.hash = "katalog";
 };
 
-// Masuk dengan Google (SSO). Tombol hanya muncul jika deploy diberi GOOGLE_CLIENT_ID.
-async function afterLogin() {
-  $("auth-form").reset();
-  say("message", "");
-  if (location.hash === "#dasbor") route(); else location.hash = "dasbor";
-}
-function initGoogle() {
-  if (!CFG.googleClientId || !window.google?.accounts?.id) return;
-  google.accounts.id.initialize({
-    client_id: CFG.googleClientId,
-    callback: async ({ credential }) => {
-      try { await Auth.signInGoogle(credential); afterLogin(); } catch (e) { say("auth-message", e.message, true); }
-    },
-  });
-  google.accounts.id.renderButton($("google-btn"), { theme: "outline", size: "large", text: "signin_with", locale: "id", width: 300 });
-  $("sso").hidden = false;
-}
-window.onGoogleLibraryLoad = initGoogle;
 
 // ------------------------------------------------------------------ acara tersimpan (peserta)
 // ponytail: disimpan di browser per akun; pindah ke S3 (users/{email}.json) kalau perlu lintas perangkat
@@ -443,5 +424,4 @@ $("cancel-btn").onclick = resetForm;
 $("filter-category").onchange = render; // satu listener untuk semua kategori + "Gratis saja"
 setAuthMode("login");
 route();
-initGoogle(); // jika library Google sudah termuat lebih dulu
 load();
