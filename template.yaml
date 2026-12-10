@@ -435,6 +435,39 @@ Resources:
           Type: SNS
           Properties: {Topic: !Ref CostGuardTopic}
 
+  ReminderLogs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: /aws/lambda/eventory-reminder
+      RetentionInDays: 7
+
+  ReminderFunction:   # EventBridge Scheduler (14 juta invokasi/bulan gratis) + SQS DLQ (1 juta request gratis)
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: eventory-reminder
+      Description: Pengingat harian acara besok lewat SNS, dipicu EventBridge Scheduler
+      CodeUri: services/reminder/src/
+      LoggingConfig:
+        LogGroup: !Ref ReminderLogs
+      Environment:
+        Variables:
+          TABLE_NAME: !Ref EventsTable
+          TOPIC_ARN: !Ref AlertTopic
+      Policies:
+        - DynamoDBReadPolicy: {TableName: !Ref EventsTable}
+        - SNSPublishMessagePolicy: {TopicName: !GetAtt AlertTopic.TopicName}
+      Events:
+        Daily:
+          Type: ScheduleV2
+          Properties:
+            Name: eventory-reminder-daily
+            ScheduleExpression: cron(0 7 * * ? *)
+            ScheduleExpressionTimezone: Asia/Jakarta
+            RetryPolicy: {MaximumRetryAttempts: 2}
+            DeadLetterConfig:
+              Type: SQS
+              QueueLogicalId: ReminderDLQ
+
   CostBudget:   # 2 budget pertama gratis
     Type: AWS::Budgets::Budget
     Properties:
