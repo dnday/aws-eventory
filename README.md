@@ -11,6 +11,7 @@ Proyek individu mata kuliah AWS Cloud Computing, **Track C: Serverless**. Seluru
 | [`docs/architecture.png`](docs/architecture.png) | Diagram arsitektur akhir (as-built) |
 | [`docs/design-brief.pdf`](docs/design-brief.pdf), [`docs/architecture-diagram.pdf`](docs/architecture-diagram.pdf) | Rancangan awal Week 12 (use case, entitas, endpoint) |
 | [`docs/evidence/`](docs/evidence/) | Screenshot AWS dan output pengujian |
+| [Video demo (YouTube)](https://youtu.be/GcFsKuQtTQ4) | Aplikasi berjalan, walkthrough AWS Console, arsitektur, dan trade-off |
 
 ## Arsitektur
 
