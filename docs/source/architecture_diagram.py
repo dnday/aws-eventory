@@ -22,7 +22,14 @@ class AwsArch(Flowable):
     # helpers -----------------------------------------------------------
     def icon(self, img, cx, cy, l1, l2=None, size=40, side="below", grey=False):
         c = self.canv
-        c.drawImage(IC + img, cx - size / 2, cy - size / 2, size, size, mask="auto")
+        if img.startswith("#"):   # ikon vektor: kotak warna kategori AWS + singkatan layanan
+            color, glyph = img.split(" ", 1)
+            c.setFillColor(colors.HexColor(color))
+            c.roundRect(cx - size / 2, cy - size / 2, size, size, 3, stroke=0, fill=1)
+            c.setFillColor(colors.white); c.setFont(FB, size * 0.3 if len(glyph) <= 3 else size * 0.24)
+            c.drawCentredString(cx, cy - size * 0.1, glyph)
+        else:
+            c.drawImage(IC + img, cx - size / 2, cy - size / 2, size, size, mask="auto")
         col = colors.HexColor("#8A9099") if grey else colors.black
         c.setFillColor(col)
         if side == "below":
@@ -73,6 +80,8 @@ class AwsArch(Flowable):
         c.saveState()
         c.scale(self.s, self.s)
         grey = colors.HexColor("#9AA0A8")
+        APIGW, DDB, COG = "#8C4FFF API", "#C925D1 DDB", "#DD344C COG"
+        XRAY, BUDGET = "#E7157B X-Ray", "#7AA116 $"
 
         # AWS Cloud group
         c.setStrokeColor(colors.HexColor("#232F3E")); c.setLineWidth(0.9)
@@ -88,72 +97,89 @@ class AwsArch(Flowable):
         c.rect(250, 20, 585, 445, stroke=1, fill=0)
         c.setDash()
         c.setFillColor(TEAL); c.setFont(F, 8)
-        c.drawString(258, 453, "Region us-east-1 (N. Virginia)")
+        c.drawString(258, 453, "Region ap-southeast-2 (Sydney)")
 
-        # Lambda group (LabRole)
+        # Lambda group (1 role per fungsi)
         c.setStrokeColor(colors.HexColor("#D86613")); c.setDash(3, 2)
-        c.rect(310, 85, 102, 280, stroke=1, fill=0)
+        c.rect(395, 105, 110, 270, stroke=1, fill=0)
         c.setDash()
         c.setFillColor(colors.HexColor("#D86613")); c.setFont(F, 7)
-        c.drawCentredString(361, 89, "LabRole (bawaan sandbox)")
-
-        # Planned group
-        c.setStrokeColor(grey); c.setDash(3, 2)
-        c.rect(660, 255, 160, 120, stroke=1, fill=0)
-        c.setDash()
-        self.label(666, 365, "Planned (tahap lanjut)", anchor="start", size=7, color=grey)
+        c.drawCentredString(450, 109, "1 IAM role per Lambda")
 
         # icons
-        self.icon("users.png", 55, 240, "Peserta &", "penyelenggara")
+        self.icon("users.png", 55, 260, "Peserta &", "penyelenggara")
         self.icon("cloudfront.png", 185, 400, "Amazon CloudFront", "HTTPS + OAC")
+        self.icon(BUDGET, 185, 60, "AWS Budgets", "batas USD 1", size=36)
         self.icon("s3.png", 330, 415, "Amazon S3", "frontend (privat)")
-        self.icon("lambda.png", 361, 325, "media-service", "presigned URL poster")
-        self.icon("lambda.png", 361, 244, "event-service", "CRUD acara")
-        self.icon("lambda.png", 361, 160, "auth-service", "daftar / login, token")
-        self.icon("s3.png", 560, 325, "Amazon S3", "poster acara (privat)")
-        self.icon("s3.png", 560, 195, "Amazon S3", "data: events/ + users/")
-        self.icon("cloudwatch.png", 560, 70, "CloudWatch Logs", None, size=36)
-        self.icon("cwalarm.png", 690, 70, "CloudWatch Alarm", "Errors Lambda", size=36)
-        self.icon("sns.png", 790, 70, "Amazon SNS", "email admin", size=36)
-        self.icon("lambda_faded.png", 740, 315, "booking-service", "kuota via If-Match", size=34, grey=True)
-        c.drawImage(IC + "cloudformation.png", 262, 30, 20, 20, mask="auto")
-        self.label(287, 36, "Semua resource dibuat dari template AWS SAM / CloudFormation", anchor="start", size=7)
+        self.icon(APIGW, 310, 260, "API Gateway", "HTTP API + JWT")
+        self.icon(COG, 310, 160, "Amazon Cognito", "User Pool, grup")
+        self.icon("lambda.png", 450, 330, "media-service", "presigned URL poster")
+        self.icon("lambda.png", 450, 260, "event-service", "CRUD acara")
+        self.icon("lambda.png", 450, 160, "presignup", "trigger Cognito", size=34)
+        self.icon("s3.png", 620, 330, "Amazon S3", "poster acara (privat)")
+        self.icon(DDB, 620, 260, "Amazon DynamoDB", "eventory-events + 2 GSI")
+        self.icon("lambda_faded.png", 760, 260, "booking-service", "rencana", size=34, grey=True)
+        self.icon("lambda.png", 310, 60, "cost-guard", "putus API + Lambda", size=34)
+        self.icon("cloudwatch.png", 450, 60, "CloudWatch", "Logs + Dashboard", size=36)
+        self.icon(XRAY, 545, 60, "AWS X-Ray", "tracing", size=36)
+        self.icon("cwalarm.png", 640, 60, "CloudWatch Alarm", "Errors, 5xx", size=36)
+        self.icon("sns.png", 760, 60, "Amazon SNS", "email admin", size=36)
+        c.drawImage(IC + "cloudformation.png", 640, 430, 20, 20, mask="auto")
+        self.label(665, 436, "Dibuat dari template AWS SAM", anchor="start", size=7)
 
-        # users -> CloudFront
-        self.path([(55, 262), (55, 400), (163, 400)])
+        # users -> CloudFront (website)
+        self.path([(55, 282), (55, 400), (163, 400)])
         self.label(85, 405, "HTTPS")
-        # users -> Function URL tiap Lambda
-        self.path([(77, 244), (339, 244)])
-        self.label(165, 249, "HTTPS + token")
-        self.label(165, 233, "(Lambda Function URL)")
-        c.setFillColor(LINE); c.circle(270, 244, 1.8, stroke=0, fill=1)
-        self.path([(270, 244), (270, 325), (339, 325)])
-        self.path([(270, 244), (270, 160), (339, 160)])
-        self.label(289, 329, "/uploads")
-        self.label(289, 248, "/events")
-        self.label(289, 164, "/auth/*")
+        # users -> API Gateway
+        self.path([(77, 260), (288, 260)])
+        self.label(180, 265, "HTTPS + ID token")
+        # users -> Cognito
+        self.path([(55, 238), (55, 160), (288, 160)])
+        self.label(180, 165, "daftar / login (Cognito)", size=6.5)
+        # API GW <-> Cognito (verifikasi JWT)
+        self.path([(310, 238), (310, 184)], dash=(3, 2))
+        self.label(314, 208, "verifikasi JWT", anchor="start", size=6.5)
+        # Cognito -> presignup
+        self.path([(332, 160), (433, 160)])
+        # API GW -> Lambda
+        c.setFillColor(LINE); c.circle(370, 260, 1.8, stroke=0, fill=1)
+        self.path([(332, 260), (428, 260)])
+        self.path([(370, 260), (370, 330), (428, 330)])
+        self.label(398, 264, "/events")
+        self.label(398, 334, "/uploads")
 
         # CloudFront -> buckets
         self.path([(207, 400), (240, 400), (240, 415), (308, 415)])
         c.setFillColor(LINE); c.circle(240, 415, 1.8, stroke=0, fill=1)
-        self.path([(240, 415), (240, 440), (560, 440), (560, 347)])
+        self.path([(240, 415), (240, 440), (620, 440), (620, 352)])
         self.label(440, 444, "/photos/*")
 
         # functions -> data
-        self.path([(383, 325), (538, 325)])
-        self.label(470, 329, "presigned PUT")
-        self.path([(383, 244), (490, 244), (490, 202), (538, 202)])
-        self.label(452, 248, "events/ (If-Match)")
-        self.path([(383, 160), (490, 160), (490, 188), (538, 188)])
-        self.label(452, 164, "users/")
+        self.path([(472, 330), (598, 330)])
+        self.label(535, 334, "presigned PUT")
+        self.path([(472, 260), (598, 260)])
+        self.label(535, 264, "query / put bersyarat")
 
         # monitoring
-        self.path([(361, 85), (361, 70), (542, 70)])
-        self.label(450, 74, "log")
-        self.path([(708, 70), (772, 70)])
+        self.path([(450, 105), (450, 78)])
+        self.label(454, 90, "log, metrik", anchor="start", size=6.5)
+        self.path([(658, 60), (742, 60)])
+        self.path([(203, 60), (293, 60)])
+        self.label(248, 64, "> USD 0.50", size=6.5)
+
+        # pengingat harian
+        self.icon("#E7157B Sched", 760, 175, "EventBridge", "Scheduler 07.00", size=32)
+        self.icon("lambda.png", 620, 175, "reminder", "acara besok", size=32)
+        self.icon("#E7157B SQS", 545, 175, "Amazon SQS", "DLQ", size=28)
+        self.path([(744, 175), (636, 175)])
+        self.path([(620, 191), (620, 238)])
+        self.path([(744, 168), (705, 168), (705, 122), (515, 122), (515, 175), (529, 175)], dash=(3, 2))
+        self.label(600, 126, "gagal 2x", size=6.5)
+        self.path([(636, 165), (690, 165), (690, 100), (760, 100), (760, 78)])
+        self.label(725, 104, "pengingat", size=6.5)
 
         # planned
-        self.path([(740, 268), (740, 195), (582, 195)], dash=(4, 3), color=grey)
+        self.path([(743, 260), (642, 260)], dash=(4, 3), color=grey)
         c.restoreState()
 
 

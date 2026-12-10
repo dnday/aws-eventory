@@ -1,25 +1,22 @@
-# AWS Evidence (Week 12)
+# Bukti pengujian (arsitektur akhir)
 
-Semua screenshot diambil dari sandbox AWS Academy Cloud Foundations dalam satu sesi lab (26 November 2026), region N. Virginia (us-east-1).
+Semua screenshot diambil pada 10 Desember 2026 dari akun AWS sendiri, region Asia Pacific (Sydney) `ap-southeast-2`, setelah stack `eventory` di-deploy dengan `./scripts/deploy.sh`. Email pribadi disamarkan. Screenshot versi sandbox Week 12 masih ada di riwayat Git (commit `f874c1d` dan sebelumnya).
 
 | No | File | Isi | Membuktikan |
 |----|------|-----|-------------|
-| 1 | `01-console.png` | AWS Console sandbox (akun `voclabs`, region N. Virginia) | Lingkungan aktif |
-| 2 | `02-deploy-output.png` | Output `./scripts/deploy.sh` di CloudShell sampai baris "Website" dan "API" | Provisioning |
-| 3 | `03-cloudformation.png` | CloudFormation > stack `eventory` > Resources, semua `CREATE_COMPLETE` | Infrastructure as Code |
-| 4 | `04a-lambda-functions.png`, `04b-function-url.png` | Tiga fungsi `eventory-*` (Python 3.12) dan Function URL event-service (auth NONE, CORS) | API endpoint |
-| 5 | `05a-auth-users.png`, `05b-user-hash.png` | Folder `users/` di bucket data dan isi file akun demo yang hanya berisi salt + hash PBKDF2 | Auth + security |
-| 6 | `06-lambda-test.png` | Test `eventory-event-service` dengan event `GET /events`, hasil `statusCode: 200` | Function test |
-| 7 | `07-lambda-role.png` | Lambda > Configuration > Permissions, role `LabRole` | IAM |
-| 8 | `08-data-bucket.png` | Folder `events/` di bucket data | Storage |
-| 9 | `09a-s3-buckets.png`, `09b-s3-photos.png`, `09c-s3-block-public.png` | Daftar bucket, poster di `photos/`, dan Block Public Access: On | Storage + security |
-| 10 | `10-cloudfront.png` | CloudFront > distribusi Eventory > Origins (dua origin S3 dengan OAC) | CDN |
-| 11 | `11-website.png`, `11b-website-organizer.png` | Website lewat URL CloudFront: katalog dengan dua acara terbit berposter, dan dasbor penyelenggara (statistik, Acara saya, Buat acara) setelah login sebagai akun demo | End-to-end |
-| 12 | `12-smoke-test.png` | Output `./scripts/smoke_test.sh`, "Hasil: 21 lulus, 0 gagal" | Konektivitas |
-| 13 | `13-cloudwatch-logs.png` | Log group `/aws/lambda/eventory-event-service` dengan log stream terbaru | Logging |
-| 14 | `14a-alarms.png`, `14b-sns.png` | Tiga alarm `eventory-*-errors` status OK dan topik `eventory-alerts` (subscription *Confirmed*) | Monitoring |
-
-| 15 | `15-failure-recovery.png` | Output `./scripts/failure_test.sh`: data utuh setelah cold start, token palsu 401, bucket data 403, API gagal saat event-service dimatikan lalu pulih dengan data utuh, alarm berubah ke ALARM | Persistensi, keamanan, failure/recovery |
-
-File teks `failure-recovery-output.txt` adalah output lengkap `scripts/failure_test.sh`.
-File teks `smoke-test-output.txt` adalah output lengkap `scripts/smoke_test.sh` dari CloudShell.
+| 1 | `01-console.png` | AWS Console, menu akun dengan *Monthly spend $0* | Lingkungan aktif, biaya nol |
+| 2 | `02-cloudformation.png` | Stack `eventory` > Resources, semua `CREATE_COMPLETE` / `UPDATE_COMPLETE` | Infrastructure as Code (SAM) |
+| 3 | `03-api-gateway-jwt.png` | HTTP API: authorizer `Cognito` tipe JWT, issuer User Pool. POST/PUT/DELETE memakai `JWT Auth`, GET publik | API endpoint + autentikasi |
+| 4 | `04-lambda-functions.png` | Lima fungsi `eventory-*` (Python 3.12) | Compute |
+| 5 | `05-dynamodb-items.png` | Tabel `eventory-events` berisi 4 acara demo | Persistensi data |
+| 6 | `06-cognito-users.png` | User Pool `eventory-users`: akun penyelenggara dan peserta (Confirmed) | Manajemen akun |
+| 7 | `07a-s3-buckets.png`, `07b-s3-block-public.png` | Tiga bucket di Sydney; bucket poster *Block all public access: On*, policy hanya untuk CloudFront `photos/*` | Storage + keamanan |
+| 8 | `08-cloudfront-oac.png` | Distribusi CloudFront dengan dua origin S3 memakai OAC | CDN |
+| 9 | `09-website-katalog.png` | Website lewat URL CloudFront: katalog tiga acara terbit berposter | End-to-end |
+| 10 | `10-smoke-test.png` (+ `smoke-test-output.txt`) | `./scripts/smoke_test.sh`: **26 lulus, 0 gagal** (daftar/login Cognito, CRUD, upload poster, 401/403/404) | Log API + keamanan |
+| 11 | `11-failure-recovery.png` (+ `failure-recovery-output.txt`) | `./scripts/failure_test.sh`: **12 lulus, 0 gagal**: persistensi setelah cold start, token palsu 401, penyelenggara lain 403, CORS asing ditolak, event-service mati (503) lalu pulih tanpa kehilangan data, alarm berubah ke ALARM | Persistensi, keamanan, failure/recovery |
+| 12 | `12-cloudwatch-dashboard.png` | Dashboard `eventory`: request dan error API, latency, invocation/error/throttle Lambda | Monitoring |
+| 13 | `13a-cloudwatch-loggroup.png`, `13b-cloudwatch-logs.png` | Log group event-service (retensi 1 minggu) dan log event dengan TraceId X-Ray | Logging + tracing |
+| 14 | `14-cloudwatch-alarms.png` | Tiga alarm; `eventory-event-service-errors` *In alarm* setelah uji error | Alarm + SNS |
+| 15 | `15-eventbridge-scheduler.png` | Jadwal `eventory-reminder-daily`, cron 07.00 Asia/Jakarta, dengan retry dan SQS dead-letter queue | Penjadwalan serverless |
+| 16 | `16a-budget.png`, `16b-budget-alerts.png` | Budget `eventory-max-1usd`: terpakai $0,00; alert di 1% dan 50% (pemicu cost-guard) | Kontrol biaya |

@@ -1,0 +1,47 @@
+Uji failure/recovery Eventory  |  2026-12-10T12:47:19Z
+
+[1] Persistensi data
+> POST /events {"title":"Uji Persistensi Eventory","category":"WORKSHOP","venue":"Lab Komputer","startAt":"2026-12-20T10:00","price":0,"quota":40}
+< 201 {"title": "Uji Persistensi Eventory", "category": "WORKSHOP", "venue": "Lab Komputer", "startAt": "2026-12-20T10:00", "price": 0, "quota": 40, "eventId": "9cc51
+  OK    Buat acara -> 201
+> PUT /events/9cc51f6f-1f3b-4fa1-9d0c-b4d3774f6367 {"status":"PUBLISHED"}
+< 200 {"sold": 0, "eventId": "9cc51f6f-1f3b-4fa1-9d0c-b4d3774f6367", "organizerId": "f91e4408-8081-7012-b22a-7dc4b6d84642", "quota": 40, "updatedAt": "2026-12-10T12:4
+  OK    Terbitkan acara -> 200
+Paksa cold start: ubah konfigurasi eventory-event-service supaya semua execution environment lama dibuang
+> GET /events/9cc51f6f-1f3b-4fa1-9d0c-b4d3774f6367 
+< 200 {"sold": 0, "eventId": "9cc51f6f-1f3b-4fa1-9d0c-b4d3774f6367", "organizerId": "f91e4408-8081-7012-b22a-7dc4b6d84642", "quota": 40, "updatedAt": "2026-12-10T12:4
+  OK    Acara masih bisa dibaca setelah cold start -> 200
+  OK    Judul acara sama persis -> Uji Persistensi Eventory
+Item di DynamoDB: Uji Persistensi Eventory	PUBLISHED	40
+
+[2] Keamanan
+> PUT /events/9cc51f6f-1f3b-4fa1-9d0c-b4d3774f6367 {"title":"Diretas"}
+< 401 {"message":"Unauthorized"}
+  OK    Token yang diubah 1 karakter ditolak API Gateway -> 401
+> PUT /events/9cc51f6f-1f3b-4fa1-9d0c-b4d3774f6367 {"title":"Diretas"}
+< 403 {"message": "hanya penyelenggara acara ini yang boleh mengubah atau menghapus"}
+  OK    Penyelenggara lain tidak bisa mengubah acara -> 403
+  OK    CORS: domain asing tidak diizinkan memanggil API -> 0
+
+[3] Kegagalan dan pemulihan event-service
+Simulasi gangguan: reserved concurrency eventory-event-service = 0 (Lambda menolak semua request)
+> GET /events 
+< 503 {"message":"Service Unavailable"}
+  OK    API gagal selama gangguan (bukan 200) -> 503
+  OK    Website statis tetap bisa dibuka (CloudFront + S3) -> 200
+Pemulihan: hapus batas concurrency
+> GET /events 
+< 200 [{"eventId": "9cc51f6f-1f3b-4fa1-9d0c-b4d3774f6367", "createdAt": "2026-12-10T12:47:23.280169+00:00", "category": "WORKSHOP", "startAt": "2026-12-20T10:00", "ve
+  OK    API pulih -> 200
+> GET /events/9cc51f6f-1f3b-4fa1-9d0c-b4d3774f6367 
+< 200 {"sold": 0, "eventId": "9cc51f6f-1f3b-4fa1-9d0c-b4d3774f6367", "organizerId": "f91e4408-8081-7012-b22a-7dc4b6d84642", "quota": 40, "updatedAt": "2026-12-10T12:4
+  OK    Acara dari sebelum gangguan masih utuh -> 200
+
+[4] Monitoring: error Lambda memicu alarm
+Invoke dengan event rusak: {"errorMessage": "'requestContext'", "errorType": "KeyError", "requestId": "dd56f028-f2d6-43a7-b01e-ad475078f3a9", "stac
+  OK    Alarm eventory-event-service-errors berubah ke ALARM (email SNS terkirim) -> ALARM
+Alarm eventory-api-5xx: ALARM
+
+Bersih-bersih
+
+Hasil: 12 lulus, 0 gagal

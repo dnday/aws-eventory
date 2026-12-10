@@ -1,83 +1,96 @@
-Smoke test Eventory  |  2026-11-26T11:02:34Z
-Events: https://enybe4c4bwkdopmrirrumzrkjy0fjorq.lambda-url.us-east-1.on.aws   Website: https://d20uk2oo3n9qq5.cloudfront.net
+Smoke test Eventory  |  2026-12-10T12:35:20Z
+API: https://l4jg8pv9k1.execute-api.ap-southeast-2.amazonaws.com   Website: https://dolbvujbdpcry.cloudfront.net
 
-[1] Auth dan peran
-> POST auth/login {"email":"smoke-peserta@eventory.test","password":"salah-password1"}
-< 401 {"message": "Email atau password salah."}
-  OK    Login dengan password salah ditolak -> 401
-> POST events {"title":"Seminar Cloud Computing 2026","category":"SEMINAR","venue":"Auditorium Merapi","startAt":"2026-12-10T09:00","price":25000,"quota":150}
-< 401 {"message": "login diperlukan"}
-  OK    POST tanpa token ditolak -> 401
-> POST events {"title":"Seminar Cloud Computing 2026","category":"SEMINAR","venue":"Auditorium Merapi","startAt":"2026-12-10T09:00","price":25000,"quota":150}
+[1] Akun (Cognito) dan peran
+> cognito SignUp
+< 200 sukses
+  OK    Daftar akun peserta -> 200
+> cognito SignUp
+< 400 UsernameExistsException
+  OK    Daftar email yang sama ditolak -> 400
+> cognito SignUp
+< 400 InvalidPasswordException
+  OK    Password lemah ditolak -> 400
+> cognito InitiateAuth
+< 400 NotAuthorizedException
+  OK    Login dengan password salah ditolak -> 400
+  OK    Login peserta (ID token Cognito) -> ada
+> POST /events {"title":"Seminar Cloud Computing 2026","category":"SEMINAR","venue":"Auditorium Merapi","startAt":"2026-12-20T09:00","price":25000,"quota":150}
+< 401 {"message":"Unauthorized"}
+  OK    POST tanpa token ditolak API Gateway -> 401
+> POST /events {"title":"Seminar Cloud Computing 2026","category":"SEMINAR","venue":"Auditorium Merapi","startAt":"2026-12-20T09:00","price":25000,"quota":150}
+< 401 {"message":"Unauthorized"}
+  OK    POST dengan token palsu ditolak -> 401
+> POST /events {"title":"Seminar Cloud Computing 2026","category":"SEMINAR","venue":"Auditorium Merapi","startAt":"2026-12-20T09:00","price":25000,"quota":150}
 < 403 {"message": "hanya penyelenggara yang boleh membuat acara"}
   OK    POST oleh peserta biasa ditolak -> 403
 
 [2] Create
-> POST events {"title":"Seminar Cloud Computing 2026","category":"SEMINAR","venue":"Auditorium Merapi","startAt":"2026-12-10T09:00","price":25000,"quota":150}
-< 201 {"title": "Seminar Cloud Computing 2026", "category": "SEMINAR", "venue": "Auditorium Merapi", "startAt": "2026-12-10T09:00", "price": 25000, "quota": 150, "eve
+> POST /events {"title":"Seminar Cloud Computing 2026","category":"SEMINAR","venue":"Auditorium Merapi","startAt":"2026-12-20T09:00","price":25000,"quota":150}
+< 201 {"title": "Seminar Cloud Computing 2026", "category": "SEMINAR", "venue": "Auditorium Merapi", "startAt": "2026-12-20T09:00", "price": 25000, "quota": 150, "eve
   OK    POST /events oleh penyelenggara -> 201
-> GET events/821be23b-6060-4ff8-a9ac-2728cf39df55 
+> GET /events/a86fd92b-4267-4a73-ab48-be9a27b6ba9b 
 < 404 {"message": "acara tidak ditemukan"}
   OK    Draf belum terlihat publik -> 404
-> GET me/events 
-< 200 [{"title": "Seminar Cloud Computing 2026", "category": "SEMINAR", "venue": "Auditorium Merapi", "startAt": "2026-12-10T09:00", "price": 25000, "quota": 150, "ev
+> GET /me/events 
+< 200 [{"organizerId": "295e4468-40e1-7088-bb44-c74ccff0ec08", "price": 25000, "title": "Seminar Cloud Computing 2026", "quota": 150, "status": "DRAFT", "category": "
   OK    GET /me/events (draf milik sendiri) -> 200
 
 [3] Update dan alur status
-> PUT events/821be23b-6060-4ff8-a9ac-2728cf39df55 {"status":"PUBLISHED","quota":200}
-< 200 {"title": "Seminar Cloud Computing 2026", "category": "SEMINAR", "venue": "Auditorium Merapi", "startAt": "2026-12-10T09:00", "price": 25000, "quota": 200, "eve
+> PUT /events/a86fd92b-4267-4a73-ab48-be9a27b6ba9b {"status":"PUBLISHED","quota":200}
+< 200 {"eventId": "a86fd92b-4267-4a73-ab48-be9a27b6ba9b", "sold": 0, "organizerId": "295e4468-40e1-7088-bb44-c74ccff0ec08", "quota": 200, "updatedAt": "2026-12-10T12:
   OK    Publikasikan acara -> 200
-> PUT events/821be23b-6060-4ff8-a9ac-2728cf39df55 {"price":1}
+> PUT /events/a86fd92b-4267-4a73-ab48-be9a27b6ba9b {"price":1}
 < 403 {"message": "hanya penyelenggara acara ini yang boleh mengubah atau menghapus"}
   OK    PUT oleh penyelenggara lain ditolak -> 403
-> PUT events/821be23b-6060-4ff8-a9ac-2728cf39df55 {"status":"DRAFT"}
+> PUT /events/a86fd92b-4267-4a73-ab48-be9a27b6ba9b {"status":"DRAFT"}
 < 409 {"message": "status tidak bisa diubah dari PUBLISHED ke DRAFT"}
   OK    Kembali ke DRAFT ditolak -> 409
 
 [4] Read (publik)
-> GET events/821be23b-6060-4ff8-a9ac-2728cf39df55 
-< 200 {"title": "Seminar Cloud Computing 2026", "category": "SEMINAR", "venue": "Auditorium Merapi", "startAt": "2026-12-10T09:00", "price": 25000, "quota": 200, "eve
+> GET /events/a86fd92b-4267-4a73-ab48-be9a27b6ba9b 
+< 200 {"eventId": "a86fd92b-4267-4a73-ab48-be9a27b6ba9b", "sold": 0, "organizerId": "295e4468-40e1-7088-bb44-c74ccff0ec08", "quota": 200, "updatedAt": "2026-12-10T12:
   OK    GET /events/{id} -> 200
-> GET events 
-< 200 [{"title": "Seminar Cloud Computing 2026", "category": "SEMINAR", "venue": "Auditorium Merapi", "startAt": "2026-12-10T09:00", "price": 25000, "quota": 200, "ev
+> GET /events 
+< 200 [{"status": "PUBLISHED", "quota": 200, "venue": "Auditorium Merapi", "price": 25000, "startAt": "2026-12-20T09:00", "updatedAt": "2026-12-10T12:37:05.558859+00:
   OK    GET /events (katalog) -> 200
 
 [5] Validasi
-> POST events {"title":"X","category":"SEMINAR","venue":"A","startAt":"2026-12-10T09:00","price":-5000,"quota":10}
+> POST /events {"title":"X","category":"SEMINAR","venue":"A","startAt":"2026-12-20T09:00","price":-5000,"quota":10}
 < 400 {"message": "price harus bilangan bulat >= 0 (0 berarti gratis)"}
   OK    POST harga negatif -> 400
 
 [6] Upload poster (media-service -> S3 -> CloudFront)
-> POST uploads {"contentType":"image/png"}
-< 200 {"uploadUrl": "https://eventory-photobucket-kh1h72hv4q2b.s3.amazonaws.com/photos/fe9a05de-dd5e-4f73-a14b-6044a79dc79a/fe4fee0d-9e33-49a1-a998-a50d86008a72.png?X
+> POST /uploads {"contentType":"image/png"}
+< 200 {"uploadUrl": "https://eventory-photobucket-gvhfo01tzgvy.s3.ap-southeast-2.amazonaws.com/photos/295e4468-40e1-7088-bb44-c74ccff0ec08/6f10178c-8487-4112-b947-672
   OK    POST /uploads (presigned URL) -> 200
   OK    PUT poster ke S3 lewat presigned URL -> 200
   OK    GET poster lewat CloudFront (HTTPS) -> 200
   OK    Akses langsung ke bucket S3 diblokir -> 403
 
 [7] Delete
-> DELETE events/821be23b-6060-4ff8-a9ac-2728cf39df55 
+> DELETE /events/a86fd92b-4267-4a73-ab48-be9a27b6ba9b 
 < 409 {"message": "hanya acara berstatus DRAFT yang bisa dihapus, batalkan acara yang sudah terbit"}
   OK    Hapus acara yang sudah terbit ditolak -> 409
-> PUT events/821be23b-6060-4ff8-a9ac-2728cf39df55 {"status":"CANCELLED"}
-< 200 {"title": "Seminar Cloud Computing 2026", "category": "SEMINAR", "venue": "Auditorium Merapi", "startAt": "2026-12-10T09:00", "price": 25000, "quota": 200, "eve
+> PUT /events/a86fd92b-4267-4a73-ab48-be9a27b6ba9b {"status":"CANCELLED"}
+< 200 {"eventId": "a86fd92b-4267-4a73-ab48-be9a27b6ba9b", "sold": 0, "organizerId": "295e4468-40e1-7088-bb44-c74ccff0ec08", "quota": 200, "updatedAt": "2026-12-10T12:
   OK    Batalkan acara -> 200
-> POST events {"title":"Seminar Cloud Computing 2026","category":"SEMINAR","venue":"Auditorium Merapi","startAt":"2026-12-10T09:00","price":25000,"quota":150}
-< 201 {"title": "Seminar Cloud Computing 2026", "category": "SEMINAR", "venue": "Auditorium Merapi", "startAt": "2026-12-10T09:00", "price": 25000, "quota": 150, "eve
-> DELETE events/7ee667ec-a7c1-4724-a823-655336035dc2 
+> POST /events {"title":"Seminar Cloud Computing 2026","category":"SEMINAR","venue":"Auditorium Merapi","startAt":"2026-12-20T09:00","price":25000,"quota":150}
+< 201 {"title": "Seminar Cloud Computing 2026", "category": "SEMINAR", "venue": "Auditorium Merapi", "startAt": "2026-12-20T09:00", "price": 25000, "quota": 150, "eve
+> DELETE /events/08b5e209-1a31-49e6-b0e8-0ebbdd286a4e 
 < 204 
   OK    DELETE draf -> 204
-> GET events/7ee667ec-a7c1-4724-a823-655336035dc2 
+> GET /events/08b5e209-1a31-49e6-b0e8-0ebbdd286a4e 
 < 404 {"message": "acara tidak ditemukan"}
   OK    GET setelah dihapus -> 404
 
 [8] Website
   OK    Frontend lewat CloudFront -> 200
 
-[9] Storage dan log
-Acara di bucket data       : 1
-Akun di bucket data        : 3
+[9] Penyimpanan dan log
+Acara di tabel DynamoDB    : 1
+Akun di Cognito User Pool  : 3
 Objek di bucket poster     : 1
 Log event-service terakhir:
 
-Hasil: 21 lulus, 0 gagal
+Hasil: 26 lulus, 0 gagal
